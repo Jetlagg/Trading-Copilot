@@ -1,0 +1,5 @@
+# ให้ทุกไฟล์ใช้ LF เพื่อให้ git hook (shell script) รันบน Windows ได้
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.parquet binary

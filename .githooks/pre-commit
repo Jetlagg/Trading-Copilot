@@ -1,0 +1,17 @@
+#!/bin/sh
+# ตรวจหา API key / ความลับในไฟล์ที่กำลังจะ commit
+# เปิดใช้ด้วย: git config core.hooksPath .githooks
+# ถ้าไม่มี gitleaks จะไม่ให้ commit (ปลอดภัยไว้ก่อน)
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: ไม่พบ gitleaks กรุณาติดตั้งก่อน commit (ดู README หัวข้อความปลอดภัย)"
+  exit 1
+fi
+
+gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+status=$?
+
+if [ $status -ne 0 ]; then
+  echo "pre-commit: พบสิ่งที่อาจเป็นความลับ ยกเลิก commit แล้ว ให้เอาค่านั้นออกจากไฟล์ก่อน"
+  exit 1
+fi

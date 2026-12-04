@@ -1,0 +1,14 @@
+{
+  "name": "trading-copilot",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "hooks:install": "git config core.hooksPath .githooks"
+  }
+}
