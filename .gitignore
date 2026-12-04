@@ -1,0 +1,46 @@
+# ---------- ความลับ (ห้าม commit เด็ดขาด) ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+credentials
+credentials.json
+service-account*.json
+secrets/
+
+# ---------- Node.js / TypeScript ----------
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+
+# ---------- AWS CDK ----------
+cdk.out/
+cdk.context.json
+
+# ---------- Python ----------
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# ---------- ข้อมูลที่ดึงมาในเครื่อง ----------
+*.parquet
+data/
+
+# ---------- OS / Editor ----------
+.DS_Store
+Thumbs.db
+*.swp
+.idea/

@@ -1,0 +1,6 @@
+# apps/ai เป็น Python จัดการด้วย uv จึงไม่อยู่ใน workspace ของ pnpm
+packages:
+  - apps/web
+  - apps/api
+  - packages/*
+  - infra
