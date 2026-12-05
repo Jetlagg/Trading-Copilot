@@ -1,0 +1,5 @@
+# ตั้งค่า gitleaks: ใช้กฎมาตรฐานทั้งหมด (ครอบคลุม AWS key, Google/Gemini API key, token ต่าง ๆ)
+title = "trading-copilot gitleaks config"
+
+[extend]
+useDefault = true
