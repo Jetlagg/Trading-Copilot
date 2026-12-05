@@ -4,3 +4,7 @@ packages:
   - apps/api
   - packages/*
   - infra
+
+# esbuild มาจาก vitest/tsx ไม่จำเป็นต่อการ build เว็บ จึงไม่ให้รัน build script
+allowBuilds:
+  esbuild: false
