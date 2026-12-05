@@ -21,7 +21,7 @@ apps/api          API: Node.js + Hono บน Lambda
 apps/ai           AI + Data: Python บน Lambda (จัดการด้วย uv)
 packages/db       Drizzle schema + migration (เจ้าของ schema ที่เดียว)
 packages/shared   type และ zod schema ที่ใช้ร่วมกัน
-infra             AWS CDK (TypeScript) region ap-southeast-1
+infra             AWS CDK (TypeScript) region ap-southeast-2 (ซิดนีย์)
 docs/adr          บันทึกการตัดสินใจ
 ```
 
