@@ -4,10 +4,10 @@
 """
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
 
 import pandas as pd
 
+from copilot_ai.numbers import round_half_up
 from copilot_ai.watchlist import Asset
 
 
@@ -22,14 +22,6 @@ class Quote:
     change: float | None  # หน่วยเป็นสกุลเงินของตลาด
     change_pct: float | None  # หน่วยเป็น %
     as_of: str | None  # วันที่ของราคาปิดล่าสุด รูปแบบ YYYY-MM-DD
-
-
-def _round(value: float | None, places: int) -> float | None:
-    """ปัดครึ่งขึ้น (3.125 -> 3.13) แทน round() ของ Python ที่ปัดแบบ banker's (3.125 -> 3.12)"""
-    if value is None:
-        return None
-    exp = Decimal(1).scaleb(-places)
-    return float(Decimal(str(value)).quantize(exp, rounding=ROUND_HALF_UP))
 
 
 def build_quote(asset: Asset, closes: pd.Series | None) -> Quote:
@@ -57,9 +49,9 @@ def build_quote(asset: Asset, closes: pd.Series | None) -> Quote:
         name=asset.name,
         market=asset.market,
         currency=asset.currency,
-        close=_round(close, 4),
-        prev_close=_round(prev_close, 4),
-        change=_round(change, 4),
-        change_pct=_round(change_pct, 2),
+        close=round_half_up(close, 4),
+        prev_close=round_half_up(prev_close, 4),
+        change=round_half_up(change, 4),
+        change_pct=round_half_up(change_pct, 2),
         as_of=as_of,
     )
