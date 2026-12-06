@@ -1,6 +1,6 @@
 {
   "app": "npx tsx bin/app.ts",
   "context": {
-    "allowedOrigins": "http://localhost:5173"
+    "allowedOrigins": "http://localhost:5173,https://trading-copilot.amplify.app"
   }
 }
