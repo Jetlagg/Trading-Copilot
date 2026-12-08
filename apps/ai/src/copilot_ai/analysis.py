@@ -19,9 +19,20 @@ from copilot_ai.watchlist import Asset
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "analyzer_v1"
+PROMPT_VERSION = "analyzer_v2"
 
 ExplanationStatus = Literal["ok", "blocked", "unavailable"]
+
+_THAI_MONTHS = (
+    "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
+    "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
+)  # fmt: skip
+
+
+def thai_date(iso: str) -> str:
+    """'2026-12-04' -> '4 ธ.ค. 2026' (ปี ค.ศ. เหมือนหน้าเว็บ ตัวเลขจึงผ่าน guardrail ได้)"""
+    year, month, day = (int(p) for p in iso.split("-"))
+    return f"{day} {_THAI_MONTHS[month - 1]} {year}"
 
 
 @dataclass(frozen=True)
@@ -45,6 +56,7 @@ def build_indicators(asset: Asset, snap: TechnicalSnapshot) -> dict:
         "market": asset.market,
         "currency": asset.currency,
         "as_of": snap.as_of,
+        "as_of_th": thai_date(snap.as_of),
         "close": snap.close,
         "rsi_14": snap.rsi,
     }

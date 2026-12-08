@@ -5,6 +5,7 @@ import pytest
 
 from copilot_ai import analysis
 from copilot_ai.handlers import analyze as analyze_handler
+from copilot_ai.llm import guardrail
 from copilot_ai.llm.client import LlmResult, LlmUnavailableError
 from copilot_ai.watchlist import Asset
 
@@ -39,7 +40,20 @@ def test_indicators_sent_to_llm_match_snapshot():
     assert set(payload) >= {"close", "sma_20", "sma_50", "sma_200", "rsi_14", "as_of"}
     assert result.explanation_status == "ok"
     assert result.model == "gemini/test"
-    assert result.prompt_version == "analyzer_v1"
+    assert result.prompt_version == "analyzer_v2"
+
+
+@pytest.mark.parametrize(
+    ("iso", "expected"),
+    [("2026-12-04", "4 ธ.ค. 2026"), ("2026-01-15", "15 ม.ค. 2026")],
+)
+def test_thai_date(iso, expected):
+    assert analysis.thai_date(iso) == expected
+
+
+def test_thai_date_passes_guardrail():
+    text = f"ข้อมูล ณ วันที่ {analysis.thai_date('2026-12-04')} ราคาต่ำกว่าเส้น 50 วันอยู่ 4.02%"
+    assert guardrail.check(text, [-4.02], "2026-12-04").ok
 
 
 def test_advice_is_blocked():
