@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { direction, formatChange, formatDate, formatPercent, formatPrice } from './format';
+import {
+  analysisErrorMessage,
+  direction,
+  formatChange,
+  formatDate,
+  formatPercent,
+  formatPrice,
+  rsiZone,
+} from './format';
 
 describe('formatPrice', () => {
   it('แสดงทศนิยม 2 ตำแหน่งและคั่นหลักพัน', () => {
@@ -50,5 +58,29 @@ describe('formatDate', () => {
   it('ค่าว่างหรือผิดรูปแบบแสดงขีด', () => {
     expect(formatDate(null)).toBe('–');
     expect(formatDate('bad')).toBe('–');
+  });
+});
+
+describe('rsiZone', () => {
+  it.each([
+    [70, 'overbought'],
+    [85.2, 'overbought'],
+    [69.99, 'neutral'],
+    [48.87, 'neutral'],
+    [30.01, 'neutral'],
+    [30, 'oversold'],
+    [12, 'oversold'],
+    [null, null],
+  ] as const)('%s -> %s', (value, expected) => {
+    expect(rsiZone(value)).toBe(expected);
+  });
+});
+
+describe('analysisErrorMessage', () => {
+  it('เลือกข้อความตามสาเหตุ', () => {
+    expect(analysisErrorMessage(429)).toContain('ถี่เกินไป');
+    expect(analysisErrorMessage(400)).toContain('ยังวิเคราะห์ไม่ได้');
+    expect(analysisErrorMessage(502)).toContain('ลองใหม่ภายหลัง');
+    expect(analysisErrorMessage(null)).toContain('อินเทอร์เน็ต');
   });
 });
