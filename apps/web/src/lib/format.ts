@@ -45,3 +45,27 @@ export function formatDate(isoDate: string | null): string {
     timeZone: 'UTC',
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
+
+export type RsiZone = 'oversold' | 'neutral' | 'overbought';
+
+// เกณฑ์เดียวกับที่ prompt อธิบาย (ตั้งแต่ 70 ขึ้นไป / ตั้งแต่ 30 ลงมา)
+export function rsiZone(value: number | null): RsiZone | null {
+  if (value === null) return null;
+  if (value >= 70) return 'overbought';
+  if (value <= 30) return 'oversold';
+  return 'neutral';
+}
+
+export const RSI_ZONE_LABEL: Record<RsiZone, string> = {
+  oversold: 'โซน oversold',
+  neutral: 'โซนกลาง',
+  overbought: 'โซน overbought',
+};
+
+// ข้อความเมื่อเรียก API วิเคราะห์ไม่สำเร็จ แยกตาม HTTP status
+export function analysisErrorMessage(status: number | null): string {
+  if (status === 429) return 'มีคนขอวิเคราะห์ถี่เกินไป รอสักครู่แล้วลองใหม่';
+  if (status === 400) return 'หุ้นตัวนี้ยังวิเคราะห์ไม่ได้';
+  if (status !== null && status >= 500) return 'ดึงข้อมูลหรือวิเคราะห์ไม่สำเร็จ ลองใหม่ภายหลัง';
+  return 'เชื่อมต่อไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
+}
