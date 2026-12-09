@@ -120,8 +120,9 @@ export class ApiStack extends Stack {
 
     // route วิเคราะห์เรียก Gemini ซึ่งมีโควตาจำกัด จึงจำกัดเข้มกว่าทั้ง stage
     // L2 ยังตั้ง throttle ราย route ไม่ได้ จึงตั้งที่ CfnStage โดยตรง
+    // ช่องนี้เป็น JSON ที่ส่งไปตรง ๆ ชื่อฟิลด์ต้องขึ้นต้นตัวใหญ่ตามที่ CloudFormation กำหนด
     (stage.node.defaultChild as CfnStage).routeSettings = {
-      'GET /ai/analyze': { throttlingRateLimit: 1, throttlingBurstLimit: 3 },
+      'GET /ai/analyze': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 3 },
     };
     // route ต้องมีอยู่ก่อน ไม่งั้น stage อ้างถึง route key ที่ยังไม่ถูกสร้าง
     stage.node.addDependency(...analyzeRoutes);
