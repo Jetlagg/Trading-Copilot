@@ -114,6 +114,18 @@ export class ApiStack extends Stack {
     });
     allowTable(watchlistFn, ['Query', 'PutItem', 'DeleteItem']);
 
+    const historyFn = new lambda.Function(this, 'HistoryFn', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'copilot_ai.handlers.history.handler',
+      code: aiCode,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 1024,
+      timeout: Duration.seconds(28),
+      environment: { TABLE_NAME: table.tableName },
+      logGroup: logGroup('HistoryFnLogs'),
+    });
+    allowTable(historyFn, ['GetItem']);
+
     // อ่านได้เฉพาะ parameter ตัวเดียวนี้ (key aws/ssm ที่ AWS จัดการให้ ไม่ต้องให้สิทธิ์ kms เพิ่ม)
     analyzeFn.addToRolePolicy(
       new iam.PolicyStatement({
@@ -155,6 +167,12 @@ export class ApiStack extends Stack {
       path: '/ai/analyze',
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration('AnalyzeIntegration', analyzeFn),
+    });
+
+    api.addRoutes({
+      path: '/ai/history',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration('HistoryIntegration', historyFn),
     });
 
     const watchlistIntegration = new HttpLambdaIntegration('WatchlistIntegration', watchlistFn);

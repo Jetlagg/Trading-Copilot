@@ -69,3 +69,23 @@ export function analysisErrorMessage(status: number | null): string {
   if (status !== null && status >= 500) return 'ดึงข้อมูลหรือวิเคราะห์ไม่สำเร็จ ลองใหม่ภายหลัง';
   return 'เชื่อมต่อไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
 }
+
+// ข้อความเมื่อเพิ่ม/ลบหุ้นไม่สำเร็จ ใช้ข้อความจาก API ถ้ามี (เช่น "ไม่พบหุ้น…", "อยู่ใน watchlist แล้ว")
+export function watchlistErrorMessage(status: number | null, detail?: string): string {
+  if (status === 429) return 'ทำรายการถี่เกินไป รอสักครู่แล้วลองใหม่';
+  if (status !== null && status < 500 && detail) return detail;
+  if (status !== null && status >= 500) return 'ทำรายการไม่สำเร็จ ลองใหม่ภายหลัง';
+  return 'เชื่อมต่อไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
+}
+
+export const CHANGE_COLOR: Record<Direction, string> = {
+  up: 'text-emerald-700',
+  down: 'text-red-700',
+  flat: 'text-slate-500',
+  none: 'text-slate-400',
+};
+
+// "PTT.BK" -> "PTT" (ชื่อที่คนไทยคุ้น) หุ้น US คงเดิม
+export function tickerOf(symbol: string): string {
+  return symbol.replace(/.BK$/, '');
+}

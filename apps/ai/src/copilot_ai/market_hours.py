@@ -21,7 +21,9 @@ MARKET_CLOSE: dict[str, tuple[ZoneInfo, time]] = {
 SETTLE_BUFFER = timedelta(minutes=30)
 
 
-def drop_unfinished_bar(closes: pd.Series, market: str, now: datetime | None = None) -> pd.Series:
+def drop_unfinished_bar[T: (pd.Series, pd.DataFrame)](
+    closes: T, market: str, now: datetime | None = None
+) -> T:
     """ถ้าแท่งล่าสุดเป็นของวันที่ยังไม่ถึงเวลาปิด (+ เวลาเผื่อ) ให้ตัดทิ้ง"""
     if closes.empty:
         return closes

@@ -61,3 +61,24 @@ def lookup_asset(symbol: str, market: str) -> Asset | None:
         return None
     name = info.get("longName") or info.get("shortName") or symbol
     return Asset(symbol, name, market, MARKET_CURRENCY[market])
+
+
+def fetch_daily_ohlc(symbol: str, period: str = "2y") -> pd.DataFrame:
+    """ราคาเปิด/สูง/ต่ำ/ปิด รายวันของหุ้น 1 ตัว (คอลัมน์ open, high, low, close) เรียงเก่าไปใหม่
+
+    ไม่มีข้อมูลคืน DataFrame ว่าง
+    """
+    df = yf.download(
+        [symbol],
+        period=period,
+        interval="1d",
+        auto_adjust=False,
+        group_by="ticker",
+        progress=False,
+        threads=False,
+    )
+    if df.empty or symbol not in df.columns.get_level_values(0):
+        return pd.DataFrame(columns=["open", "high", "low", "close"])
+    ohlc = df[symbol][["Open", "High", "Low", "Close"]]
+    ohlc.columns = ["open", "high", "low", "close"]
+    return ohlc.dropna(subset=["close"])
