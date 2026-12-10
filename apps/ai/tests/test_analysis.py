@@ -3,7 +3,7 @@ import json
 import pandas as pd
 import pytest
 
-from copilot_ai import analysis
+from copilot_ai import analysis, repository
 from copilot_ai.handlers import analyze as analyze_handler
 from copilot_ai.llm import guardrail
 from copilot_ai.llm.client import LlmResult, LlmUnavailableError
@@ -88,6 +88,9 @@ def test_no_data():
 @pytest.fixture
 def handler_env(monkeypatch):
     analyze_handler._cache.clear()
+    monkeypatch.setattr(
+        repository, "get_asset", lambda symbol: PTT if symbol == PTT.symbol else None
+    )
     fetches = []
 
     def fake_fetch(symbols, period):
@@ -139,3 +142,13 @@ def test_handler_hides_fetch_error(monkeypatch, handler_env):
     res = analyze_handler.handler(_event("PTT.BK"), None)
     assert res["statusCode"] == 502
     assert "internal detail" not in res["body"]
+
+
+def test_handler_watchlist_error_is_502(monkeypatch, handler_env):
+    def boom(symbol):
+        raise RuntimeError("dynamodb detail")
+
+    monkeypatch.setattr(repository, "get_asset", boom)
+    res = analyze_handler.handler(_event("PTT.BK"), None)
+    assert res["statusCode"] == 502
+    assert "dynamodb detail" not in res["body"]

@@ -3,6 +3,7 @@ import json
 import pandas as pd
 import pytest
 
+from copilot_ai import repository
 from copilot_ai.handlers import quotes as quotes_handler
 from copilot_ai.quotes import build_quote
 from copilot_ai.watchlist import DEFAULT_WATCHLIST, Asset
@@ -59,7 +60,12 @@ def test_watchlist_has_five_thai_and_five_us():
     assert markets.count("US") == 5
 
 
-def test_handler_returns_all_assets(monkeypatch):
+@pytest.fixture
+def watchlist(monkeypatch):
+    monkeypatch.setattr(repository, "list_watchlist", lambda: list(DEFAULT_WATCHLIST))
+
+
+def test_handler_returns_all_assets(monkeypatch, watchlist):
     fake = {"PTT.BK": _closes([30.0, 33.0])}
     monkeypatch.setattr(quotes_handler, "fetch_daily_closes", lambda symbols: fake)
 
@@ -74,7 +80,7 @@ def test_handler_returns_all_assets(monkeypatch):
     assert aapl["close"] is None
 
 
-def test_handler_hides_error_details(monkeypatch):
+def test_handler_hides_error_details(monkeypatch, watchlist):
     def boom(symbols):
         raise RuntimeError("internal detail")
 
@@ -83,3 +89,21 @@ def test_handler_hides_error_details(monkeypatch):
 
     assert res["statusCode"] == 502
     assert "internal detail" not in res["body"]
+
+
+def test_handler_watchlist_error_is_502(monkeypatch):
+    def boom():
+        raise RuntimeError("dynamodb detail")
+
+    monkeypatch.setattr(repository, "list_watchlist", boom)
+    res = quotes_handler.handler({}, None)
+    assert res["statusCode"] == 502
+    assert "dynamodb detail" not in res["body"]
+
+
+def test_handler_empty_watchlist(monkeypatch):
+    monkeypatch.setattr(repository, "list_watchlist", lambda: [])
+    monkeypatch.setattr(quotes_handler, "fetch_daily_closes", lambda symbols: 1 / 0)
+    res = quotes_handler.handler({}, None)
+    assert res["statusCode"] == 200
+    assert json.loads(res["body"])["quotes"] == []

@@ -10,6 +10,8 @@ from collections.abc import Iterable
 import pandas as pd
 import yfinance as yf
 
+from copilot_ai.watchlist import Asset
+
 # Lambda เขียนไฟล์ได้เฉพาะ /tmp ส่วน yfinance เก็บ cache ไว้ที่ home โดยค่าเริ่มต้น
 if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
     yf.set_tz_cache_location("/tmp/yfinance-cache")
@@ -41,3 +43,21 @@ def fetch_daily_closes(symbols: Iterable[str], period: str = "10d") -> dict[str,
         if not series.empty:
             closes[symbol] = series
     return closes
+
+
+MARKET_CURRENCY = {"SET": "THB", "US": "USD"}
+_ALLOWED_TYPES = {"EQUITY", "ETF"}
+
+
+def lookup_asset(symbol: str, market: str) -> Asset | None:
+    """ตรวจกับ Yahoo ว่ามีหุ้นนี้จริงในตลาดที่ระบุ คืน None ถ้าไม่พบหรือเป็นตลาด/สกุลเงินอื่น
+
+    error จากเครือข่ายจะ raise ออกไป ให้ผู้เรียกตอบว่าตรวจไม่สำเร็จ (ไม่ใช่ "ไม่พบหุ้น")
+    """
+    info = yf.Ticker(symbol).info or {}
+    if info.get("currency") != MARKET_CURRENCY[market]:
+        return None
+    if info.get("quoteType") not in _ALLOWED_TYPES:
+        return None
+    name = info.get("longName") or info.get("shortName") or symbol
+    return Asset(symbol, name, market, MARKET_CURRENCY[market])
