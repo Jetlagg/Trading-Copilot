@@ -7,6 +7,7 @@ import {
   formatPercent,
   formatPrice,
   rsiZone,
+  watchlistErrorMessage,
 } from './format';
 
 describe('formatPrice', () => {
@@ -82,5 +83,14 @@ describe('analysisErrorMessage', () => {
     expect(analysisErrorMessage(400)).toContain('ยังวิเคราะห์ไม่ได้');
     expect(analysisErrorMessage(502)).toContain('ลองใหม่ภายหลัง');
     expect(analysisErrorMessage(null)).toContain('อินเทอร์เน็ต');
+  });
+});
+
+describe('watchlistErrorMessage', () => {
+  it('ใช้ข้อความจาก API สำหรับ error ฝั่งผู้ใช้', () => {
+    expect(watchlistErrorMessage(409, 'PTT.BK อยู่ใน watchlist แล้ว')).toBe('PTT.BK อยู่ใน watchlist แล้ว');
+    expect(watchlistErrorMessage(429, 'x')).toContain('ถี่เกินไป');
+    expect(watchlistErrorMessage(502, 'internal')).toContain('ลองใหม่ภายหลัง');
+    expect(watchlistErrorMessage(null)).toContain('อินเทอร์เน็ต');
   });
 });

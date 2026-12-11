@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AddStockForm } from '../components/AddStockForm';
 import { QuoteRow } from '../components/QuoteRow';
 import { fetchQuotes, type Market, type Quote } from '../lib/api';
 import { formatDate } from '../lib/format';
@@ -41,6 +42,15 @@ export function WatchlistPage() {
     return () => controller.abort();
   }, [load]);
 
+  return (
+    <>
+      <AddStockForm onAdded={() => load()} />
+      <WatchlistContent state={state} onRetry={() => load()} />
+    </>
+  );
+}
+
+function WatchlistContent({ state, onRetry }: { state: State; onRetry: () => void }) {
   if (state.status === 'loading') {
     return <p className="mt-6 text-slate-500">กำลังโหลดราคา…</p>;
   }
@@ -51,13 +61,17 @@ export function WatchlistPage() {
         <p>ดึงข้อมูลราคาไม่สำเร็จ</p>
         <button
           type="button"
-          onClick={() => load()}
+          onClick={onRetry}
           className="mt-3 rounded-md bg-red-700 px-3 py-1.5 font-medium text-white hover:bg-red-800"
         >
           ลองใหม่
         </button>
       </div>
     );
+  }
+
+  if (state.quotes.length === 0) {
+    return <p className="mt-6 text-sm text-slate-500">ยังไม่มีหุ้นใน watchlist เพิ่มหุ้นจากช่องด้านบนได้เลย</p>;
   }
 
   return (

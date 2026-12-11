@@ -1,14 +1,14 @@
-"""Lambda handler: GET /ai/quotes คืนราคาปิดล่าสุดของ watchlist เริ่มต้น"""
+"""Lambda handler: GET /ai/quotes คืนราคาปิดล่าสุดของหุ้นใน watchlist"""
 
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
+from copilot_ai import repository
 from copilot_ai.handlers.http import json_response
 from copilot_ai.market_hours import drop_unfinished_bar
 from copilot_ai.providers.yfinance_provider import fetch_daily_closes
 from copilot_ai.quotes import build_quote
-from copilot_ai.watchlist import DEFAULT_WATCHLIST
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -16,14 +16,20 @@ logger.setLevel(logging.INFO)
 
 def handler(event, context):
     try:
-        closes = fetch_daily_closes(asset.symbol for asset in DEFAULT_WATCHLIST)
+        assets = repository.list_watchlist()
+    except Exception:
+        logger.exception("อ่าน watchlist ไม่สำเร็จ")
+        return json_response(502, {"error": "อ่านรายชื่อหุ้นไม่สำเร็จ ลองใหม่ภายหลัง"})
+
+    try:
+        closes = fetch_daily_closes(asset.symbol for asset in assets) if assets else {}
     except Exception:
         logger.exception("ดึงราคาจาก yfinance ไม่สำเร็จ")
         return json_response(502, {"error": "ดึงข้อมูลราคาไม่สำเร็จ ลองใหม่ภายหลัง"})
 
     now = datetime.now(UTC)
     quotes = []
-    for asset in DEFAULT_WATCHLIST:
+    for asset in assets:
         series = closes.get(asset.symbol)
         if series is not None:
             series = drop_unfinished_bar(series, asset.market, now)
