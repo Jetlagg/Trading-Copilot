@@ -21,13 +21,6 @@ export interface QuotesResponse {
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined;
 
-export async function fetchQuotes(signal?: AbortSignal): Promise<QuotesResponse> {
-  if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า VITE_API_URL');
-  const res = await fetch(`${API_URL}/ai/quotes`, { signal });
-  if (!res.ok) throw new Error(`API ตอบกลับ ${res.status}`);
-  return (await res.json()) as QuotesResponse;
-}
-
 // โครงข้อมูลตรงกับ copilot_ai.analysis.Analysis ฝั่ง Python
 export type ExplanationStatus = 'ok' | 'blocked' | 'unavailable';
 
@@ -58,17 +51,81 @@ export interface Analysis {
   prompt_version: string;
 }
 
-// เก็บ HTTP status ไว้ให้หน้าเว็บเลือกข้อความที่เหมาะกับสาเหตุ
+// โครงข้อมูลตรงกับ watchlist ใน DynamoDB (copilot_ai.watchlist.Asset)
+export interface Asset {
+  symbol: string;
+  name: string;
+  market: Market;
+  currency: string;
+}
+
+// แท่งราคารายวันพร้อม indicator (copilot_ai.history) ค่าที่ข้อมูลยังไม่พอเป็น null
+export interface HistoryBar {
+  date: string;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  sma_20: number | null;
+  sma_50: number | null;
+  sma_200: number | null;
+  rsi_14: number | null;
+}
+
+export interface HistoryResponse extends Asset {
+  generated_at: string;
+  as_of: string;
+  bars: HistoryBar[];
+}
+
+// เก็บ HTTP status และข้อความ error จาก API ไว้ให้หน้าเว็บเลือกข้อความที่เหมาะกับสาเหตุ
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly detail?: string,
+  ) {
     super(`API ตอบกลับ ${status}`);
   }
 }
 
-export async function fetchAnalysis(symbol: string, signal?: AbortSignal): Promise<Analysis> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า VITE_API_URL');
-  const url = `${API_URL}/ai/analyze?symbol=${encodeURIComponent(symbol)}`;
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new ApiError(res.status);
-  return (await res.json()) as Analysis;
+  const res = await fetch(`${API_URL}${path}`, init);
+  if (!res.ok) {
+    let detail: string | undefined;
+    try {
+      const body: unknown = await res.json();
+      if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+        detail = body.error;
+      }
+    } catch {
+      // body ไม่ใช่ JSON ใช้แค่ status
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return (await res.json()) as T;
+}
+
+export function fetchQuotes(signal?: AbortSignal): Promise<QuotesResponse> {
+  return request('/ai/quotes', { signal });
+}
+
+export function fetchAnalysis(symbol: string, signal?: AbortSignal): Promise<Analysis> {
+  return request(`/ai/analyze?symbol=${encodeURIComponent(symbol)}`, { signal });
+}
+
+export function fetchHistory(symbol: string, signal?: AbortSignal): Promise<HistoryResponse> {
+  return request(`/ai/history?symbol=${encodeURIComponent(symbol)}`, { signal });
+}
+
+export function addToWatchlist(ticker: string, market: Market): Promise<Asset> {
+  return request('/ai/watchlist', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ticker, market }),
+  });
+}
+
+export function removeFromWatchlist(symbol: string): Promise<{ removed: string }> {
+  return request(`/ai/watchlist/${encodeURIComponent(symbol)}`, { method: 'DELETE' });
 }

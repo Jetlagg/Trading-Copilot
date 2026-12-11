@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnStage, CorsHttpMethod, HttpApi, HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -43,6 +44,27 @@ export class ApiStack extends Stack {
       },
     });
 
+    // ตารางเดียวเก็บข้อมูลหลายชนิด แยกด้วย pk/sk (ดู apps/ai/src/copilot_ai/repository.py)
+    // คิดเงินตามการใช้งานจริง และไม่ลบตาราง/ข้อมูลแม้ลบ stack (ข้อมูลผู้ใช้หายไม่ได้)
+    const table = new dynamodb.TableV2(this, 'Table', {
+      tableName: 'TradingCopilot',
+      partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'sk', type: dynamodb.AttributeType.STRING },
+      billing: dynamodb.Billing.onDemand(),
+      deletionProtection: true,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // ให้สิทธิ์เฉพาะคำสั่งที่โค้ดใช้จริง (แคบกว่า grantReadData ที่รวม Scan ฯลฯ)
+    const allowTable = (fn: lambda.IFunction, actions: string[]) =>
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: actions.map((a) => `dynamodb:${a}`),
+          resources: [table.tableArn],
+        }),
+      );
+
     const logGroup = (id: string) =>
       new logs.LogGroup(this, id, {
         retention: logs.RetentionDays.TWO_WEEKS,
@@ -56,8 +78,10 @@ export class ApiStack extends Stack {
       architecture: lambda.Architecture.X86_64,
       memorySize: 512,
       timeout: Duration.seconds(30),
+      environment: { TABLE_NAME: table.tableName },
       logGroup: logGroup('QuotesFnLogs'),
     });
+    allowTable(quotesFn, ['Query']);
 
     const analyzeFn = new lambda.Function(this, 'AnalyzeFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
@@ -69,11 +93,38 @@ export class ApiStack extends Stack {
       // ต้องจบก่อน API Gateway ตัดที่ 30 วินาที
       timeout: Duration.seconds(28),
       environment: {
+        TABLE_NAME: table.tableName,
         GEMINI_API_KEY_PARAM: GEMINI_KEY_PARAM,
         LLM_MODELS: 'gemini/gemini-3.5-flash-lite,gemini/gemini-3.1-flash-lite',
       },
       logGroup: logGroup('AnalyzeFnLogs'),
     });
+    allowTable(analyzeFn, ['GetItem']);
+
+    const watchlistFn = new lambda.Function(this, 'WatchlistFn', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'copilot_ai.handlers.watchlist.handler',
+      code: aiCode,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 512,
+      // ตอนเพิ่มหุ้นต้องถาม Yahoo ก่อนว่ามีหุ้นนี้จริง
+      timeout: Duration.seconds(20),
+      environment: { TABLE_NAME: table.tableName },
+      logGroup: logGroup('WatchlistFnLogs'),
+    });
+    allowTable(watchlistFn, ['Query', 'PutItem', 'DeleteItem']);
+
+    const historyFn = new lambda.Function(this, 'HistoryFn', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'copilot_ai.handlers.history.handler',
+      code: aiCode,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 1024,
+      timeout: Duration.seconds(28),
+      environment: { TABLE_NAME: table.tableName },
+      logGroup: logGroup('HistoryFnLogs'),
+    });
+    allowTable(historyFn, ['GetItem']);
 
     // อ่านได้เฉพาะ parameter ตัวเดียวนี้ (key aws/ssm ที่ AWS จัดการให้ ไม่ต้องให้สิทธิ์ kms เพิ่ม)
     analyzeFn.addToRolePolicy(
@@ -93,7 +144,7 @@ export class ApiStack extends Stack {
       createDefaultStage: false,
       corsPreflight: {
         allowOrigins: props.allowedOrigins,
-        allowMethods: [CorsHttpMethod.GET],
+        allowMethods: [CorsHttpMethod.GET, CorsHttpMethod.POST, CorsHttpMethod.DELETE],
         allowHeaders: ['content-type'],
         maxAge: Duration.hours(1),
       },
@@ -118,16 +169,41 @@ export class ApiStack extends Stack {
       integration: new HttpLambdaIntegration('AnalyzeIntegration', analyzeFn),
     });
 
+    api.addRoutes({
+      path: '/ai/history',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration('HistoryIntegration', historyFn),
+    });
+
+    const watchlistIntegration = new HttpLambdaIntegration('WatchlistIntegration', watchlistFn);
+    const watchlistRoutes = [
+      ...api.addRoutes({
+        path: '/ai/watchlist',
+        methods: [HttpMethod.GET, HttpMethod.POST],
+        integration: watchlistIntegration,
+      }),
+      ...api.addRoutes({
+        path: '/ai/watchlist/{symbol}',
+        methods: [HttpMethod.DELETE],
+        integration: watchlistIntegration,
+      }),
+    ];
+
     // route วิเคราะห์เรียก Gemini ซึ่งมีโควตาจำกัด จึงจำกัดเข้มกว่าทั้ง stage
+    // route ที่แก้ watchlist ยังไม่มี login (Sprint 2) จึงจำกัดความถี่ไว้ต่ำ
     // L2 ยังตั้ง throttle ราย route ไม่ได้ จึงตั้งที่ CfnStage โดยตรง
     // ช่องนี้เป็น JSON ที่ส่งไปตรง ๆ ชื่อฟิลด์ต้องขึ้นต้นตัวใหญ่ตามที่ CloudFormation กำหนด
     (stage.node.defaultChild as CfnStage).routeSettings = {
       'GET /ai/analyze': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 3 },
+      'POST /ai/watchlist': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
+      'DELETE /ai/watchlist/{symbol}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
     };
     // route ต้องมีอยู่ก่อน ไม่งั้น stage อ้างถึง route key ที่ยังไม่ถูกสร้าง
-    stage.node.addDependency(...analyzeRoutes);
+    stage.node.addDependency(...analyzeRoutes, ...watchlistRoutes);
 
     new CfnOutput(this, 'QuotesUrl', { value: `${stage.url}ai/quotes` });
+    new CfnOutput(this, 'WatchlistUrl', { value: `${stage.url}ai/watchlist` });
+    new CfnOutput(this, 'TableName', { value: table.tableName });
     new CfnOutput(this, 'AnalyzeUrl', { value: `${stage.url}ai/analyze?symbol=PTT.BK` });
   }
 }

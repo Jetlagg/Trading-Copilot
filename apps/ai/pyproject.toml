@@ -26,8 +26,9 @@ select = ["E", "F", "I", "B", "UP"]
 
 [dependency-groups]
 # boto3 อยู่ใน runtime ของ Lambda แล้ว จึงไม่ bundle ไปด้วย (zip จำกัด 250 MB) ในเครื่องใช้ทดสอบเท่านั้น
+# [crt] ทำให้ boto3 ในเครื่องอ่านสิทธิ์จาก `aws login` ได้ (ใช้กับสคริปต์ใน tools/scripts)
 dev = [
-    "boto3>=1.44.19",
+    "boto3[crt]>=1.44.19",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
