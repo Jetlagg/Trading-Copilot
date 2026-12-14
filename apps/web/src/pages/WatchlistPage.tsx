@@ -44,7 +44,10 @@ export function WatchlistPage() {
 
   return (
     <>
-      <AddStockForm onAdded={() => load()} />
+      <AddStockForm
+        existing={state.status === 'ready' ? state.quotes.map((q) => q.symbol) : []}
+        onAdded={() => load()}
+      />
       <WatchlistContent state={state} onRetry={() => load()} />
     </>
   );
