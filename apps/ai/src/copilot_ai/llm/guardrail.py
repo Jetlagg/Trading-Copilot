@@ -27,6 +27,9 @@ ALLOWED_CONSTANTS = {0, 14, 20, 30, 50, 70, 100, 200, *range(1, 11)}
 
 _NUMBER_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 
+# ชื่อช่องข้อมูลที่หลุดมาในข้อความ (เช่น sma_20, as_of_th) และ symbol แบบ yfinance (AOT.BK)
+_LEAKED_KEY_RE = re.compile(r"\b[A-Za-z]+(?:_[A-Za-z0-9]+)+\b|\b[A-Z0-9]+\.BK\b")
+
 
 @dataclass(frozen=True)
 class GuardrailResult:
@@ -60,8 +63,14 @@ def find_unknown_numbers(text: str, values: Iterable[float], as_of: str | None) 
     return unknown
 
 
+def find_leaked_keys(text: str) -> list[str]:
+    return sorted({m.group(0) for m in _LEAKED_KEY_RE.finditer(text)})
+
+
 def check(text: str, values: Iterable[float], as_of: str | None) -> GuardrailResult:
     reasons = []
+    if leaked := find_leaked_keys(text):
+        reasons.append("leaked_keys:" + ",".join(leaked))
     if advice := find_advice(text):
         reasons.append("advice:" + ",".join(advice))
     if unknown := find_unknown_numbers(text, values, as_of):

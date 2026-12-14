@@ -40,7 +40,7 @@ def test_indicators_sent_to_llm_match_snapshot():
     assert set(payload) >= {"close", "sma_20", "sma_50", "sma_200", "rsi_14", "as_of"}
     assert result.explanation_status == "ok"
     assert result.model == "gemini/test"
-    assert result.prompt_version == "analyzer_v2"
+    assert result.prompt_version == "analyzer_v3"
 
 
 @pytest.mark.parametrize(

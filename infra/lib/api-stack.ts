@@ -135,6 +135,17 @@ export class ApiStack extends Stack {
     });
     allowTable(historyFn, ['GetItem', 'Query', 'BatchWriteItem']);
 
+    // ค้นหุ้นจากชื่อย่อ/ชื่อบริษัทผ่าน Yahoo ไม่ต้องใช้ฐานข้อมูล จึงไม่ให้สิทธิ์ DynamoDB เลย
+    const searchFn = new lambda.Function(this, 'SearchFn', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'copilot_ai.handlers.search.handler',
+      code: aiCode,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 512,
+      timeout: Duration.seconds(15),
+      logGroup: logGroup('SearchFnLogs'),
+    });
+
     // ดึงแท่งราคารายวันเก็บลงตาราง หน้าเว็บจะอ่านจากตารางแทนการเรียก Yahoo ทุกครั้ง
     const ingestFn = new lambda.Function(this, 'IngestFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
@@ -238,6 +249,12 @@ export class ApiStack extends Stack {
       integration: new HttpLambdaIntegration('HistoryIntegration', historyFn),
     });
 
+    const searchRoutes = api.addRoutes({
+      path: '/ai/search',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration('SearchIntegration', searchFn),
+    });
+
     const watchlistIntegration = new HttpLambdaIntegration('WatchlistIntegration', watchlistFn);
     const watchlistRoutes = [
       ...api.addRoutes({
@@ -260,9 +277,11 @@ export class ApiStack extends Stack {
       'GET /ai/analyze': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 3 },
       'POST /ai/watchlist': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
       'DELETE /ai/watchlist/{symbol}': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
+      // ค้นหาตามที่พิมพ์ (หน้าเว็บรอหยุดพิมพ์ก่อน) กันการยิงถี่จน Yahoo บล็อก
+      'GET /ai/search': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 },
     };
     // route ต้องมีอยู่ก่อน ไม่งั้น stage อ้างถึง route key ที่ยังไม่ถูกสร้าง
-    stage.node.addDependency(...analyzeRoutes, ...watchlistRoutes);
+    stage.node.addDependency(...analyzeRoutes, ...watchlistRoutes, ...searchRoutes);
 
     new CfnOutput(this, 'QuotesUrl', { value: `${stage.url}ai/quotes` });
     new CfnOutput(this, 'WatchlistUrl', { value: `${stage.url}ai/watchlist` });

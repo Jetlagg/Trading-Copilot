@@ -129,3 +129,12 @@ export function addToWatchlist(ticker: string, market: Market): Promise<Asset> {
 export function removeFromWatchlist(symbol: string): Promise<{ removed: string }> {
   return request(`/ai/watchlist/${encodeURIComponent(symbol)}`, { method: 'DELETE' });
 }
+
+export interface SearchResponse {
+  query: string;
+  results: Asset[];
+}
+
+export function searchAssets(query: string, signal?: AbortSignal): Promise<SearchResponse> {
+  return request(`/ai/search?q=${encodeURIComponent(query)}`, { signal });
+}
