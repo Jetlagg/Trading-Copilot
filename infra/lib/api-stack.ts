@@ -1,11 +1,13 @@
 import * as path from 'node:path';
-import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Stack, TimeZone, type StackProps } from 'aws-cdk-lib';
 import { CfnStage, CorsHttpMethod, HttpApi, HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as scheduler from 'aws-cdk-lib/aws-scheduler';
+import * as targets from 'aws-cdk-lib/aws-scheduler-targets';
 import type { Construct } from 'constructs';
 
 export interface ApiStackProps extends StackProps {
@@ -81,7 +83,8 @@ export class ApiStack extends Stack {
       environment: { TABLE_NAME: table.tableName },
       logGroup: logGroup('QuotesFnLogs'),
     });
-    allowTable(quotesFn, ['Query']);
+    // อ่านราคาจากตาราง ถ้ายังไม่มี (หุ้นที่เพิ่งเพิ่ม) ดึงจาก Yahoo แล้วเขียนเก็บ
+    allowTable(quotesFn, ['Query', 'BatchWriteItem']);
 
     const analyzeFn = new lambda.Function(this, 'AnalyzeFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
@@ -99,7 +102,7 @@ export class ApiStack extends Stack {
       },
       logGroup: logGroup('AnalyzeFnLogs'),
     });
-    allowTable(analyzeFn, ['GetItem']);
+    allowTable(analyzeFn, ['GetItem', 'Query', 'BatchWriteItem']);
 
     const watchlistFn = new lambda.Function(this, 'WatchlistFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
@@ -124,7 +127,45 @@ export class ApiStack extends Stack {
       environment: { TABLE_NAME: table.tableName },
       logGroup: logGroup('HistoryFnLogs'),
     });
-    allowTable(historyFn, ['GetItem']);
+    allowTable(historyFn, ['GetItem', 'Query', 'BatchWriteItem']);
+
+    // ดึงแท่งราคารายวันเก็บลงตาราง หน้าเว็บจะอ่านจากตารางแทนการเรียก Yahoo ทุกครั้ง
+    const ingestFn = new lambda.Function(this, 'IngestFn', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'copilot_ai.handlers.ingest.handler',
+      code: aiCode,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 1024,
+      // หุ้นสูงสุด 20 ตัว ครั้งแรกดึงย้อนหลัง 2 ปีทุกตัว
+      timeout: Duration.minutes(5),
+      environment: { TABLE_NAME: table.tableName },
+      logGroup: logGroup('IngestFnLogs'),
+    });
+    allowTable(ingestFn, ['Query', 'BatchWriteItem']);
+
+    // ตั้งเวลาตามเขตเวลาของตลาดเอง (นิวยอร์กเปลี่ยนเวลาฤดูร้อน/หนาว Scheduler จัดการให้)
+    // 17:30 = หลังราคาปิดออก (SET ~16:40, US 16:00) และเผื่อเวลาให้ Yahoo อัปเดต
+    const ingestSchedules = [
+      { id: 'IngestSetSchedule', market: 'SET', timeZone: 'Asia/Bangkok' },
+      { id: 'IngestUsSchedule', market: 'US', timeZone: 'America/New_York' },
+    ];
+    for (const { id, market, timeZone } of ingestSchedules) {
+      new scheduler.Schedule(this, id, {
+        description: `ดึงราคาปิดหุ้นตลาด ${market} เก็บลง DynamoDB (จ.-ศ.)`,
+        schedule: scheduler.ScheduleExpression.cron({
+          minute: '30',
+          hour: '17',
+          weekDay: 'MON-FRI',
+          timeZone: TimeZone.of(timeZone),
+        }),
+        target: new targets.LambdaInvoke(ingestFn, {
+          input: scheduler.ScheduleTargetInput.fromObject({ market }),
+          // ดึงซ้ำได้ไม่เสียหาย (เขียนทับวันเดิม) แต่ไม่ต้องลองนาน รอบถัดไปจะดึงย้อนหลังให้อยู่แล้ว
+          retryAttempts: 2,
+          maxEventAge: Duration.hours(1),
+        }),
+      });
+    }
 
     // อ่านได้เฉพาะ parameter ตัวเดียวนี้ (key aws/ssm ที่ AWS จัดการให้ ไม่ต้องให้สิทธิ์ kms เพิ่ม)
     analyzeFn.addToRolePolicy(
@@ -204,6 +245,7 @@ export class ApiStack extends Stack {
     new CfnOutput(this, 'QuotesUrl', { value: `${stage.url}ai/quotes` });
     new CfnOutput(this, 'WatchlistUrl', { value: `${stage.url}ai/watchlist` });
     new CfnOutput(this, 'TableName', { value: table.tableName });
+    new CfnOutput(this, 'IngestFunctionName', { value: ingestFn.functionName });
     new CfnOutput(this, 'AnalyzeUrl', { value: `${stage.url}ai/analyze?symbol=PTT.BK` });
   }
 }

@@ -135,3 +135,97 @@ def test_seed_skips_existing_and_keeps_order(stub):
     )
     stub.add_client_error("put_item", service_error_code="ConditionalCheckFailedException")
     assert repository.seed_watchlist([PTT, AAPL], now=now) == ["PTT.BK"]
+
+
+# ---------- แท่งราคา ----------
+
+import pandas as pd  # noqa: E402
+
+
+def _bar_db_item(date, close, open_=None):
+    item = {"pk": {"S": "PRICE#PTT.BK"}, "sk": {"S": date}, "ingested_at": {"S": "x"}}
+    item["close"] = {"N": str(close)}
+    if open_ is not None:
+        item["open"] = {"N": str(open_)}
+    return item
+
+
+def test_put_bars_batches_of_25_and_skips_nan(stub):
+    idx = pd.bdate_range("2026-01-05", periods=30)
+    df = pd.DataFrame(
+        {"open": 1.0, "high": float("nan"), "low": 0.5, "close": 38.200001}, index=idx
+    )
+    df.iloc[3, df.columns.get_loc("close")] = float("nan")  # แท่งที่ไม่มีราคาปิดต้องไม่ถูกเขียน
+    now = datetime(2026, 12, 14, tzinfo=UTC)
+
+    def expected_items(rows):
+        return [
+            {
+                "PutRequest": {
+                    "Item": {
+                        "pk": {"S": "PRICE#PTT.BK"},
+                        "sk": {"S": ts.strftime("%Y-%m-%d")},
+                        "ingested_at": {"S": "2026-12-14T00:00:00+00:00"},
+                        "open": {"N": "1.0"},
+                        "low": {"N": "0.5"},
+                        "close": {"N": "38.2"},
+                    }
+                }
+            }
+            for ts in rows
+        ]
+
+    kept = [ts for i, ts in enumerate(idx) if i != 3]
+    stub.add_response("batch_write_item", {}, {"RequestItems": {TABLE: expected_items(kept[:25])}})
+    stub.add_response("batch_write_item", {}, {"RequestItems": {TABLE: expected_items(kept[25:])}})
+    assert repository.put_bars("PTT.BK", df, now=now) == 29
+
+
+def test_put_bars_retries_unprocessed(stub, monkeypatch):
+    monkeypatch.setattr(repository.time, "sleep", lambda s: None)
+    df = pd.DataFrame(
+        {"open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0]},
+        index=pd.to_datetime(["2026-12-08"]),
+    )
+    leftover = {TABLE: [{"PutRequest": {"Item": _bar_db_item("2026-12-08", 1.0)}}]}
+    stub.add_response("batch_write_item", {"UnprocessedItems": leftover}, {"RequestItems": ANY})
+    stub.add_response("batch_write_item", {}, {"RequestItems": leftover})
+    assert repository.put_bars("PTT.BK", df) == 1
+
+
+def test_get_bars_since_and_missing_columns(stub):
+    stub.add_response(
+        "query",
+        {"Items": [_bar_db_item("2026-12-08", 38.4, open_=38.3), _bar_db_item("2026-12-04", 38.2)]},
+        {
+            "TableName": TABLE,
+            "KeyConditionExpression": "pk = :pk AND sk >= :since",
+            "ExpressionAttributeValues": {
+                ":pk": {"S": "PRICE#PTT.BK"},
+                ":since": {"S": "2026-12-01"},
+            },
+        },
+    )
+    df = repository.get_bars("PTT.BK", since="2026-12-01")
+    assert list(df.columns) == ["open", "high", "low", "close"]
+    assert [d.strftime("%Y-%m-%d") for d in df.index] == ["2026-12-04", "2026-12-08"]
+    assert df["close"].tolist() == [38.2, 38.4]
+    assert pd.isna(df["open"].iloc[0]) and df["open"].iloc[1] == 38.3
+
+
+def test_latest_bars_and_empty(stub):
+    params = {
+        "TableName": TABLE,
+        "KeyConditionExpression": "pk = :pk",
+        "ExpressionAttributeValues": {":pk": {"S": "PRICE#PTT.BK"}},
+        "ScanIndexForward": False,
+        "Limit": 2,
+    }
+    stub.add_response(
+        "query",
+        {"Items": [_bar_db_item("2026-12-08", 38.4), _bar_db_item("2026-12-04", 38.2)]},
+        params,
+    )
+    stub.add_response("query", {"Items": []}, params)
+    assert repository.latest_bars("PTT.BK")["close"].tolist() == [38.2, 38.4]
+    assert repository.latest_bars("PTT.BK").empty

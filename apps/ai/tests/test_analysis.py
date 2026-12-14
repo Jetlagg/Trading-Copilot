@@ -3,7 +3,7 @@ import json
 import pandas as pd
 import pytest
 
-from copilot_ai import analysis, repository
+from copilot_ai import analysis, prices, repository
 from copilot_ai.handlers import analyze as analyze_handler
 from copilot_ai.llm import guardrail
 from copilot_ai.llm.client import LlmResult, LlmUnavailableError
@@ -93,11 +93,11 @@ def handler_env(monkeypatch):
     )
     fetches = []
 
-    def fake_fetch(symbols, period):
-        fetches.append((list(symbols), period))
-        return {symbols[0]: _closes()}
+    def fake_load(asset, now=None):
+        fetches.append(asset.symbol)
+        return _closes().to_frame("close")
 
-    monkeypatch.setattr(analyze_handler, "fetch_daily_closes", fake_fetch)
+    monkeypatch.setattr(prices, "load_bars", fake_load)
     llm = _llm("ราคาอยู่เหนือเส้นค่าเฉลี่ย 20 วัน")
     monkeypatch.setattr(
         analyze_handler, "analyze", lambda asset, closes: analysis.analyze(asset, closes, llm=llm)
@@ -123,7 +123,7 @@ def test_handler_returns_analysis(handler_env):
     assert res["statusCode"] == 200
     assert body["symbol"] == "PTT.BK"
     assert body["explanation_status"] == "ok"
-    assert handler_env[0] == [(["PTT.BK"], "2y")]
+    assert handler_env[0] == ["PTT.BK"]
 
 
 def test_handler_caches_result(handler_env):
@@ -135,10 +135,10 @@ def test_handler_caches_result(handler_env):
 
 
 def test_handler_hides_fetch_error(monkeypatch, handler_env):
-    def boom(symbols, period):
+    def boom(asset, now=None):
         raise RuntimeError("internal detail")
 
-    monkeypatch.setattr(analyze_handler, "fetch_daily_closes", boom)
+    monkeypatch.setattr(prices, "load_bars", boom)
     res = analyze_handler.handler(_event("PTT.BK"), None)
     assert res["statusCode"] == 502
     assert "internal detail" not in res["body"]

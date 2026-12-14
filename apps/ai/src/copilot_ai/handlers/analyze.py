@@ -5,18 +5,13 @@ import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-from copilot_ai import repository
+from copilot_ai import prices, repository
 from copilot_ai.analysis import analyze
 from copilot_ai.handlers.http import json_response
-from copilot_ai.market_hours import drop_unfinished_bar
-from copilot_ai.providers.yfinance_provider import fetch_daily_closes
 from copilot_ai.watchlist import SYMBOL_RE
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
-
-# ย้อนหลัง 2 ปี ให้พอสำหรับ SMA 200 และให้ RSI แบบ Wilder นิ่งพอจะตรงกับ TradingView
-HISTORY_PERIOD = "2y"
 
 
 # เก็บผลไว้ในหน่วยความจำของ Lambda (อยู่ได้ตราบที่ instance ยังไม่ถูกปิด)
@@ -47,17 +42,15 @@ def handler(event, context):
     if cached := _cached(asset.symbol):
         return json_response(200, cached)
 
+    now = datetime.now(UTC)
     try:
-        closes = fetch_daily_closes([asset.symbol], period=HISTORY_PERIOD).get(asset.symbol)
+        # ย้อนหลังราว 2 ปี ให้พอสำหรับ SMA 200 และให้ RSI แบบ Wilder นิ่งพอจะตรงกับ TradingView
+        closes = prices.load_bars(asset, now=now)["close"]
     except Exception:
-        logger.exception("ดึงราคาย้อนหลังของ %s ไม่สำเร็จ", asset.symbol)
+        logger.exception("อ่านราคาย้อนหลังของ %s ไม่สำเร็จ", asset.symbol)
         return json_response(502, {"error": "ดึงข้อมูลราคาไม่สำเร็จ ลองใหม่ภายหลัง"})
 
-    now = datetime.now(UTC)
-    if closes is not None:
-        closes = drop_unfinished_bar(closes, asset.market, now)
-
-    result = analyze(asset, closes) if closes is not None else None
+    result = analyze(asset, closes)
     if result is None:
         return json_response(502, {"error": "ไม่มีข้อมูลราคาเพียงพอสำหรับวิเคราะห์"})
 
