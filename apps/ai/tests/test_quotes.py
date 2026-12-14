@@ -3,7 +3,7 @@ import json
 import pandas as pd
 import pytest
 
-from copilot_ai import repository
+from copilot_ai import prices, repository
 from copilot_ai.handlers import quotes as quotes_handler
 from copilot_ai.quotes import build_quote
 from copilot_ai.watchlist import DEFAULT_WATCHLIST, Asset
@@ -66,8 +66,11 @@ def watchlist(monkeypatch):
 
 
 def test_handler_returns_all_assets(monkeypatch, watchlist):
-    fake = {"PTT.BK": _closes([30.0, 33.0])}
-    monkeypatch.setattr(quotes_handler, "fetch_daily_closes", lambda symbols: fake)
+    fake = {"PTT.BK": _closes([30.0, 33.0]).to_frame("close")}
+    empty = pd.DataFrame(columns=["close"], dtype=float)
+    monkeypatch.setattr(
+        prices, "load_latest", lambda asset, now=None: fake.get(asset.symbol, empty)
+    )
 
     res = quotes_handler.handler({}, None)
     body = json.loads(res["body"])
@@ -80,14 +83,16 @@ def test_handler_returns_all_assets(monkeypatch, watchlist):
     assert aapl["close"] is None
 
 
-def test_handler_hides_error_details(monkeypatch, watchlist):
-    def boom(symbols):
+def test_handler_symbol_error_shows_missing(monkeypatch, watchlist):
+    # หุ้นตัวหนึ่งอ่านไม่ได้ หน้าทั้งหน้ายังแสดงได้ และไม่เปิดเผยรายละเอียด error
+    def boom(asset, now=None):
         raise RuntimeError("internal detail")
 
-    monkeypatch.setattr(quotes_handler, "fetch_daily_closes", boom)
+    monkeypatch.setattr(prices, "load_latest", boom)
     res = quotes_handler.handler({}, None)
 
-    assert res["statusCode"] == 502
+    assert res["statusCode"] == 200
+    assert all(q["close"] is None for q in json.loads(res["body"])["quotes"])
     assert "internal detail" not in res["body"]
 
 
@@ -103,7 +108,7 @@ def test_handler_watchlist_error_is_502(monkeypatch):
 
 def test_handler_empty_watchlist(monkeypatch):
     monkeypatch.setattr(repository, "list_watchlist", lambda: [])
-    monkeypatch.setattr(quotes_handler, "fetch_daily_closes", lambda symbols: 1 / 0)
+    monkeypatch.setattr(prices, "load_latest", lambda asset, now=None: 1 / 0)
     res = quotes_handler.handler({}, None)
     assert res["statusCode"] == 200
     assert json.loads(res["body"])["quotes"] == []

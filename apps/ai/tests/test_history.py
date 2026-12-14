@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from copilot_ai import repository
+from copilot_ai import prices, repository
 from copilot_ai.handlers import history as history_handler
 from copilot_ai.history import build_history
 from copilot_ai.watchlist import Asset
@@ -58,15 +58,14 @@ def test_empty():
 
 @pytest.fixture
 def env(monkeypatch):
-    history_handler._cache.clear()
     monkeypatch.setattr(repository, "get_asset", lambda s: PTT if s == PTT.symbol else None)
     fetches = []
 
-    def fake_fetch(symbol, period):
-        fetches.append(symbol)
+    def fake_load(asset, now=None):
+        fetches.append(asset.symbol)
         return _ohlc_from_fixture("PTT.BK_2026-12-04.csv")
 
-    monkeypatch.setattr(history_handler, "fetch_daily_ohlc", fake_fetch)
+    monkeypatch.setattr(prices, "load_bars", fake_load)
     return fetches
 
 
@@ -74,14 +73,12 @@ def _event(symbol):
     return {"queryStringParameters": {"symbol": symbol}}
 
 
-def test_handler_returns_bars_and_caches(env):
+def test_handler_returns_bars(env):
     res = history_handler.handler(_event("ptt.bk"), None)
     body = json.loads(res["body"])
     assert res["statusCode"] == 200
     assert body["symbol"] == "PTT.BK"
-    assert body["as_of"] == body["bars"][-1]["date"]
-
-    history_handler.handler(_event("PTT.BK"), None)
+    assert body["as_of"] == body["bars"][-1]["date"] == "2026-12-04"
     assert env == ["PTT.BK"]
 
 
@@ -92,10 +89,10 @@ def test_handler_rejects_unknown(env, event):
 
 
 def test_handler_hides_fetch_error(env, monkeypatch):
-    def boom(symbol, period):
+    def boom(asset, now=None):
         raise RuntimeError("internal detail")
 
-    monkeypatch.setattr(history_handler, "fetch_daily_ohlc", boom)
+    monkeypatch.setattr(prices, "load_bars", boom)
     res = history_handler.handler(_event("PTT.BK"), None)
     assert res["statusCode"] == 502
     assert "internal detail" not in res["body"]
