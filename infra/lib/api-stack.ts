@@ -2,12 +2,15 @@ import * as path from 'node:path';
 import { CfnOutput, Duration, RemovalPolicy, Stack, TimeZone, type StackProps } from 'aws-cdk-lib';
 import { CfnStage, CorsHttpMethod, HttpApi, HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as targets from 'aws-cdk-lib/aws-scheduler-targets';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
 export interface ApiStackProps extends StackProps {
@@ -56,6 +59,8 @@ export class ApiStack extends Stack {
       deletionProtection: true,
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
       removalPolicy: RemovalPolicy.RETAIN,
+      // ผลวิเคราะห์ตั้งเวลาหมดอายุไว้ใน expires_at DynamoDB ลบให้เองโดยไม่คิดเงิน
+      timeToLiveAttribute: 'expires_at',
     });
 
     // ให้สิทธิ์เฉพาะคำสั่งที่โค้ดใช้จริง (แคบกว่า grantReadData ที่รวม Scan ฯลฯ)
@@ -102,7 +107,8 @@ export class ApiStack extends Stack {
       },
       logGroup: logGroup('AnalyzeFnLogs'),
     });
-    allowTable(analyzeFn, ['GetItem', 'Query', 'BatchWriteItem']);
+    // PutItem: เก็บผลวิเคราะห์ไว้ใช้ซ้ำทั้งวัน (ประหยัดโควตา AI)
+    allowTable(analyzeFn, ['GetItem', 'Query', 'BatchWriteItem', 'PutItem']);
 
     const watchlistFn = new lambda.Function(this, 'WatchlistFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
@@ -142,6 +148,22 @@ export class ApiStack extends Stack {
       logGroup: logGroup('IngestFnLogs'),
     });
     allowTable(ingestFn, ['Query', 'BatchWriteItem']);
+
+    // แจ้งเตือนเมื่องานดึงข้อมูลล้มเหลว (ระบบทำงานเองทุกวัน ถ้าพังเงียบ ๆ ข้อมูลจะหยุดอัปเดตโดยไม่มีใครรู้)
+    // อีเมลผู้รับไม่ได้อยู่ในโค้ด: ผู้ใช้เพิ่ม subscription เองที่ SNS Console แล้วกดยืนยันจากอีเมล
+    const alertTopic = new sns.Topic(this, 'AlertTopic', {
+      displayName: 'Trading Copilot Alerts',
+    });
+    const ingestAlarm = new cloudwatch.Alarm(this, 'IngestErrorsAlarm', {
+      alarmDescription: 'ดึงราคาหุ้นรายวันไม่สำเร็จ (ดูรายละเอียดใน CloudWatch Logs ของ IngestFn)',
+      metric: ingestFn.metricErrors({ period: Duration.minutes(5), statistic: 'Sum' }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      // ไม่มีการเรียกใช้ (เช่นวันเสาร์-อาทิตย์) ไม่ถือว่าผิดปกติ
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    ingestAlarm.addAlarmAction(new cwActions.SnsAction(alertTopic));
 
     // ตั้งเวลาตามเขตเวลาของตลาดเอง (นิวยอร์กเปลี่ยนเวลาฤดูร้อน/หนาว Scheduler จัดการให้)
     // 17:30 = หลังราคาปิดออก (SET ~16:40, US 16:00) และเผื่อเวลาให้ Yahoo อัปเดต
@@ -246,6 +268,7 @@ export class ApiStack extends Stack {
     new CfnOutput(this, 'WatchlistUrl', { value: `${stage.url}ai/watchlist` });
     new CfnOutput(this, 'TableName', { value: table.tableName });
     new CfnOutput(this, 'IngestFunctionName', { value: ingestFn.functionName });
+    new CfnOutput(this, 'AlertTopicName', { value: alertTopic.topicName });
     new CfnOutput(this, 'AnalyzeUrl', { value: `${stage.url}ai/analyze?symbol=PTT.BK` });
   }
 }

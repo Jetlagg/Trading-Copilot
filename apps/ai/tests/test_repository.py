@@ -229,3 +229,34 @@ def test_latest_bars_and_empty(stub):
     stub.add_response("query", {"Items": []}, params)
     assert repository.latest_bars("PTT.BK")["close"].tolist() == [38.2, 38.4]
     assert repository.latest_bars("PTT.BK").empty
+
+
+# ---------- ผลวิเคราะห์ ----------
+
+
+def test_analysis_roundtrip_with_ttl(stub):
+    key = {"pk": {"S": "ANALYSIS#PTT.BK"}, "sk": {"S": "2026-12-14#analyzer_v2"}}
+    body = {"symbol": "PTT.BK", "explanation": "คำอธิบาย"}
+    now = datetime(2026, 12, 14, tzinfo=UTC)
+    stub.add_response(
+        "put_item",
+        {},
+        {
+            "TableName": TABLE,
+            "Item": {
+                **key,
+                "body": {"S": '{"symbol": "PTT.BK", "explanation": "คำอธิบาย"}'},
+                "expires_at": {"N": str(int(datetime(2027, 3, 14, tzinfo=UTC).timestamp()))},
+            },
+        },
+    )
+    stub.add_response(
+        "get_item",
+        {"Item": {**key, "body": {"S": '{"symbol": "PTT.BK", "explanation": "คำอธิบาย"}'}}},
+        {"TableName": TABLE, "Key": key},
+    )
+    stub.add_response("get_item", {}, {"TableName": TABLE, "Key": key})
+
+    repository.put_analysis("PTT.BK", "2026-12-14", "analyzer_v2", body, now=now)
+    assert repository.get_analysis("PTT.BK", "2026-12-14", "analyzer_v2") == body
+    assert repository.get_analysis("PTT.BK", "2026-12-14", "analyzer_v2") is None

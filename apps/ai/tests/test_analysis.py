@@ -87,7 +87,15 @@ def test_no_data():
 
 @pytest.fixture
 def handler_env(monkeypatch):
-    analyze_handler._cache.clear()
+    store = {}
+    monkeypatch.setattr(
+        repository, "get_analysis", lambda sym, as_of, ver: store.get((sym, as_of, ver))
+    )
+    monkeypatch.setattr(
+        repository,
+        "put_analysis",
+        lambda sym, as_of, ver, body, now=None: store.__setitem__((sym, as_of, ver), body),
+    )
     monkeypatch.setattr(
         repository, "get_asset", lambda symbol: PTT if symbol == PTT.symbol else None
     )
@@ -103,6 +111,10 @@ def handler_env(monkeypatch):
         analyze_handler, "analyze", lambda asset, closes: analysis.analyze(asset, closes, llm=llm)
     )
     return fetches, llm
+
+
+def _down(system, user):
+    raise LlmUnavailableError("down")
 
 
 def _event(symbol):
@@ -126,12 +138,47 @@ def test_handler_returns_analysis(handler_env):
     assert handler_env[0] == ["PTT.BK"]
 
 
-def test_handler_caches_result(handler_env):
-    fetches, llm = handler_env
-    analyze_handler.handler(_event("PTT.BK"), None)
-    analyze_handler.handler(_event("PTT.BK"), None)
-    assert len(fetches) == 1
+def test_handler_reuses_stored_analysis(handler_env):
+    # กดซ้ำวันเดียวกัน (ราคาปิดวันเดิม) ได้ผลเดิมจากตาราง ไม่เรียก AI ซ้ำ
+    _, llm = handler_env
+    first = analyze_handler.handler(_event("PTT.BK"), None)["body"]
+    second = analyze_handler.handler(_event("PTT.BK"), None)["body"]
+    assert first == second
     assert len(llm.calls) == 1
+
+
+def test_handler_new_close_date_calls_ai_again(handler_env, monkeypatch):
+    _, llm = handler_env
+    analyze_handler.handler(_event("PTT.BK"), None)
+    monkeypatch.setattr(
+        prices, "load_bars", lambda asset, now=None: _closes(n=251).to_frame("close")
+    )
+    analyze_handler.handler(_event("PTT.BK"), None)
+    assert len(llm.calls) == 2
+
+
+def test_handler_does_not_store_unavailable(handler_env, monkeypatch):
+    calls = []
+
+    def down(asset, closes):
+        calls.append(1)
+        return analysis.analyze(asset, closes, llm=_down)
+
+    monkeypatch.setattr(analyze_handler, "analyze", down)
+    analyze_handler.handler(_event("PTT.BK"), None)
+    body = json.loads(analyze_handler.handler(_event("PTT.BK"), None)["body"])
+    assert body["explanation_status"] == "unavailable"
+    assert len(calls) == 2  # ลองเรียกใหม่ได้
+
+
+def test_handler_cache_read_error_still_analyzes(handler_env, monkeypatch):
+    def boom(*args):
+        raise RuntimeError("dynamodb detail")
+
+    monkeypatch.setattr(repository, "get_analysis", boom)
+    res = analyze_handler.handler(_event("PTT.BK"), None)
+    assert res["statusCode"] == 200
+    assert json.loads(res["body"])["explanation_status"] == "ok"
 
 
 def test_handler_hides_fetch_error(monkeypatch, handler_env):

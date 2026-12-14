@@ -5,15 +5,17 @@
 ใช้ตารางเดียวเก็บข้อมูลหลายชนิด แยกด้วย key 2 ส่วน:
     pk = "WATCHLIST"      sk = "PTT.BK"       หุ้นใน watchlist
     pk = "PRICE#PTT.BK"   sk = "2026-12-08"   แท่งราคารายวัน (open/high/low/close)
+    pk = "ANALYSIS#PTT.BK" sk = "2026-12-08#analyzer_v2"  ผลวิเคราะห์ (ลบอัตโนมัติด้วย TTL)
 
 สิทธิ์ใช้ IAM role ของ Lambda (ไม่มีรหัสผ่าน) ชื่อตารางมาจาก env TABLE_NAME
 """
 
+import json
 import math
 import os
 import time
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache
 
 import pandas as pd
@@ -25,6 +27,8 @@ WATCHLIST_PK = "WATCHLIST"
 MAX_WATCHLIST = 20
 OHLC = ("open", "high", "low", "close")
 BATCH_SIZE = 25  # ขีดจำกัดของ BatchWriteItem ต่อครั้ง
+# ผลวิเคราะห์เก่ากว่านี้ DynamoDB ลบให้เอง (TTL ฟรี) ไม่ต้องเขียนงานลบ
+ANALYSIS_TTL = timedelta(days=90)
 
 
 class WatchlistFullError(Exception):
@@ -229,3 +233,30 @@ def latest_bars(symbol: str, count: int = 2) -> pd.DataFrame:
         Limit=count,
     )
     return _bars_frame(resp["Items"])
+
+
+# ---------- ผลวิเคราะห์ (cache ต่อหุ้น ต่อวันที่ของราคาปิด ต่อเวอร์ชัน prompt) ----------
+
+
+def _analysis_key(symbol: str, as_of: str, prompt_version: str) -> dict:
+    return {"pk": {"S": f"ANALYSIS#{symbol}"}, "sk": {"S": f"{as_of}#{prompt_version}"}}
+
+
+def get_analysis(symbol: str, as_of: str, prompt_version: str) -> dict | None:
+    resp = _client().get_item(TableName=_table(), Key=_analysis_key(symbol, as_of, prompt_version))
+    item = resp.get("Item")
+    return json.loads(item["body"]["S"]) if item else None
+
+
+def put_analysis(
+    symbol: str, as_of: str, prompt_version: str, body: dict, *, now: datetime | None = None
+) -> None:
+    now = now or datetime.now(UTC)
+    _client().put_item(
+        TableName=_table(),
+        Item={
+            **_analysis_key(symbol, as_of, prompt_version),
+            "body": {"S": json.dumps(body, ensure_ascii=False)},
+            "expires_at": {"N": str(int((now + ANALYSIS_TTL).timestamp()))},
+        },
+    )

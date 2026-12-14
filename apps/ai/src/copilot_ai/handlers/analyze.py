@@ -1,30 +1,21 @@
-"""Lambda handler: GET /ai/analyze?symbol=PTT.BK วิเคราะห์หุ้น 1 ตัวใน watchlist"""
+"""Lambda handler: GET /ai/analyze?symbol=PTT.BK วิเคราะห์หุ้น 1 ตัวใน watchlist
+
+ผลวิเคราะห์เก็บใน DynamoDB ต่อหุ้น ต่อวันที่ของราคาปิด ต่อเวอร์ชัน prompt
+คนแรกของวันที่กดจะเรียก AI คนถัดไปได้ผลเดิมทันที (ประหยัดโควตา และทุกคนเห็นคำอธิบายเดียวกัน)
+ราคาปิดวันใหม่หรือเปลี่ยน prompt = key ใหม่ จึงสร้างคำอธิบายใหม่ให้เอง
+"""
 
 import logging
-import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 
 from copilot_ai import prices, repository
-from copilot_ai.analysis import analyze
+from copilot_ai.analysis import PROMPT_VERSION, analyze
 from copilot_ai.handlers.http import json_response
 from copilot_ai.watchlist import SYMBOL_RE
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
-
-
-# เก็บผลไว้ในหน่วยความจำของ Lambda (อยู่ได้ตราบที่ instance ยังไม่ถูกปิด)
-# ลดเวลาตอบและประหยัดโควตา LLM เมื่อกดวิเคราะห์หุ้นตัวเดิมซ้ำ
-CACHE_TTL_SECONDS = 30 * 60
-_cache: dict[str, tuple[float, dict]] = {}
-
-
-def _cached(symbol: str) -> dict | None:
-    hit = _cache.get(symbol)
-    if hit and time.monotonic() - hit[0] < CACHE_TTL_SECONDS:
-        return hit[1]
-    return None
 
 
 def handler(event, context):
@@ -39,23 +30,35 @@ def handler(event, context):
         # รับเฉพาะหุ้นใน watchlist กันการยิงสัญลักษณ์อื่นมาเปลืองโควตา
         return json_response(400, {"error": "ไม่รู้จักหุ้นนี้ ใช้ได้เฉพาะหุ้นใน watchlist"})
 
-    if cached := _cached(asset.symbol):
-        return json_response(200, cached)
-
     now = datetime.now(UTC)
     try:
         # ย้อนหลังราว 2 ปี ให้พอสำหรับ SMA 200 และให้ RSI แบบ Wilder นิ่งพอจะตรงกับ TradingView
-        closes = prices.load_bars(asset, now=now)["close"]
+        closes = prices.load_bars(asset, now=now)["close"].dropna()
     except Exception:
         logger.exception("อ่านราคาย้อนหลังของ %s ไม่สำเร็จ", asset.symbol)
         return json_response(502, {"error": "ดึงข้อมูลราคาไม่สำเร็จ ลองใหม่ภายหลัง"})
+    if closes.empty:
+        return json_response(502, {"error": "ไม่มีข้อมูลราคาเพียงพอสำหรับวิเคราะห์"})
+
+    as_of = closes.index[-1].strftime("%Y-%m-%d")
+    try:
+        cached = repository.get_analysis(asset.symbol, as_of, PROMPT_VERSION)
+    except Exception:
+        # อ่าน cache ไม่ได้ก็ยังวิเคราะห์ต่อได้
+        logger.exception("อ่านผลวิเคราะห์ที่เก็บไว้ของ %s ไม่สำเร็จ", asset.symbol)
+        cached = None
+    if cached:
+        return json_response(200, cached)
 
     result = analyze(asset, closes)
     if result is None:
         return json_response(502, {"error": "ไม่มีข้อมูลราคาเพียงพอสำหรับวิเคราะห์"})
 
     body = {"generated_at": now.isoformat(timespec="seconds"), **asdict(result)}
-    # ไม่ cache กรณี LLM ใช้ไม่ได้ชั่วคราว ให้กดใหม่แล้วลองเรียกอีกครั้งได้
+    # ไม่เก็บกรณี AI ใช้ไม่ได้ชั่วคราว ให้กดใหม่แล้วลองเรียกอีกครั้งได้
     if result.explanation_status != "unavailable":
-        _cache[asset.symbol] = (time.monotonic(), body)
+        try:
+            repository.put_analysis(asset.symbol, as_of, PROMPT_VERSION, body, now=now)
+        except Exception:
+            logger.exception("เก็บผลวิเคราะห์ของ %s ไม่สำเร็จ", asset.symbol)
     return json_response(200, body)
