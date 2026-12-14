@@ -19,7 +19,7 @@ from copilot_ai.watchlist import Asset
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "analyzer_v2"
+PROMPT_VERSION = "analyzer_v3"
 
 ExplanationStatus = Literal["ok", "blocked", "unavailable"]
 
@@ -52,6 +52,8 @@ def build_indicators(asset: Asset, snap: TechnicalSnapshot) -> dict:
     """ข้อมูลที่ส่งให้ LLM และแสดงบนหน้าเว็บ ชื่อ key ตรงกับที่อธิบายไว้ใน prompt"""
     data = {
         "symbol": asset.symbol,
+        # ชื่อที่ให้ AI ใช้เรียกหุ้น (ไม่มี .BK ต่อท้าย)
+        "ticker": asset.symbol.removesuffix(".BK"),
         "name": asset.name,
         "market": asset.market,
         "currency": asset.currency,

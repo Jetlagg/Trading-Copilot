@@ -1,6 +1,6 @@
 import pytest
 
-from copilot_ai.llm.guardrail import check, find_advice, find_unknown_numbers
+from copilot_ai.llm.guardrail import check, find_advice, find_leaked_keys, find_unknown_numbers
 
 VALUES = [38.2, 37.1234, -2.4567, 55.0, 200]
 AS_OF = "2026-12-04"
@@ -52,3 +52,23 @@ def test_check_combines_reasons():
 
 def test_check_passes_clean_text():
     assert check("ราคาปิด 38.20 อยู่เหนือเส้นค่าเฉลี่ย 20 วัน", VALUES, AS_OF).ok
+
+
+@pytest.mark.parametrize(
+    ("text", "leaked"),
+    [
+        ("ราคาอยู่ต่ำกว่าเส้น sma_20 อยู่ 6.20%", ["sma_20"]),
+        ("ค่า rsi_14 และ distance_from_sma_50_pct", ["distance_from_sma_50_pct", "rsi_14"]),
+        ("หุ้น AOT.BK ปิดที่", ["AOT.BK"]),
+        ("ณ as_of_th", ["as_of_th"]),
+        ("เส้นค่าเฉลี่ย 20 วัน (SMA 20) และ RSI 14 วัน ของ AOT", []),
+    ],
+)
+def test_find_leaked_keys(text, leaked):
+    assert find_leaked_keys(text) == leaked
+
+
+def test_check_blocks_leaked_keys():
+    result = check("หุ้น AOT.BK อยู่เหนือ sma_20", [], None)
+    assert not result.ok
+    assert result.reasons == ["leaked_keys:AOT.BK,sma_20"]
